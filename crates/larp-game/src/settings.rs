@@ -41,6 +41,9 @@ pub enum Target {
     Sharpening,
     /// DLSS Ray Reconstruction (`larp_gpu::rr`): 0 off, 1 on.
     RayReconstruction,
+    /// Which NGX render preset DLSS Ray Reconstruction runs
+    /// (`larp_gpu::rr`): 0 default, 1..=13 A..M.
+    RrPreset,
     /// Live exposure brightness offset in EV (`larp_gpu::planes`): -2.0 to +2.0.
     Exposure,
     HudPlacement,
@@ -79,6 +82,7 @@ impl Target {
             Target::UpscalerScale => Some("performance"),
             Target::Sharpening => Some("off"),
             Target::RayReconstruction => Some("off"),
+            Target::RrPreset => Some("F"),
             Target::Exposure => Some("0.0 EV"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
@@ -104,6 +108,7 @@ impl Target {
             | Target::HudPlacement
             | Target::HudScale
             | Target::RayReconstruction
+            | Target::RrPreset
             | Target::Exposure
             | Target::FrameGeneration
             | Target::FrameGenerator
@@ -356,6 +361,21 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Start("title denoiser patches are applied once at startup"),
         env: Some("LARP_RR"),
+    },
+    Setting {
+        key: "dlss_rr_preset",
+        page: Page::Picture,
+        label: "Ray Reconstruction preset",
+        about: "Which NGX render preset DLSS Ray Reconstruction runs. F is the DLSS 4.5 transformer model (needs nvngx_dlssd 310.7 or newer; this package ships 310.9) and is the default here. D is the earlier default transformer model, E the earlier latest one (needed when the title supplies a depth-of-field guide); any other value falls back to F. Takes effect at the next start.",
+        target: Target::RrPreset,
+        choices: &[
+            c("auto", 0.0),
+            c("D", 4.0),
+            c("E", 5.0),
+            c("F", 6.0),
+        ],
+        when: When::Start("the NGX feature is created once with its preset"),
+        env: Some("LARP_DLSS_RR_PRESET"),
     },
     Setting {
         key: "exposure",

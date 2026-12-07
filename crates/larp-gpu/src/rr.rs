@@ -85,26 +85,70 @@ pub fn status() -> String {
     }
 }
 
-pub(crate) fn preset() -> u32 {
-    static PRESET: OnceLock<u32> = OnceLock::new();
-    *PRESET.get_or_init(|| {
-        let raw = std::env::var("LARP_RR_PRESET").unwrap_or_default();
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "default" => 0,
-            "a" => 1,
-            "b" => 2,
-            "c" => 3,
-            "d" => 4,
-            "e" => 5,
-            "f" => 6,
-            "g" => 7,
-            "j" => 10,
-            "k" => 11,
-            "l" => 12,
-            "m" => 13,
-            _ => 6,
-        }
-    })
+/// What the menu asked for, as an NGX preset number; 255 means nothing
+/// asked yet and `LARP_RR_PRESET` decides.
+static PRESET: AtomicU8 = AtomicU8::new(255);
+
+/// `LARP_RR_PRESET`'s value as NGX's preset number: `default` or `A`..`M`
+/// (0 or 1..=13), else `None`. The same letters `larp_gpu::dlss` takes for
+/// Super Resolution, minus the ones Ray Reconstruction has no model for.
+pub fn parse_preset(value: &str) -> Option<u32> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "default" | "auto" => Some(0),
+        "a" => Some(1),
+        "b" => Some(2),
+        "c" => Some(3),
+        "d" => Some(4),
+        "e" => Some(5),
+        "f" => Some(6),
+        "g" => Some(7),
+        "j" => Some(10),
+        "k" => Some(11),
+        "l" => Some(12),
+        "m" => Some(13),
+        n => n.parse::<u32>().ok().filter(|n| *n <= 15),
+    }
+}
+
+/// The preset NGX is asked for: the menu's choice once one is made, else
+/// `LARP_RR_PRESET` (F, the transformer model, when neither says).
+pub fn preset() -> u32 {
+    let asked = PRESET.load(Relaxed);
+    if asked != 255 {
+        return u32::from(asked);
+    }
+    let preset = std::env::var("LARP_DLSS_RR_PRESET")
+        .or_else(|_| std::env::var("LARP_RR_PRESET"))
+        .ok()
+        .and_then(|v| parse_preset(&v))
+        .unwrap_or(6);
+    PRESET.store(preset as u8, Relaxed);
+    preset
+}
+
+/// The menu's Ray Reconstruction preset entry (`Target::RrPreset`): for the
+/// next start, the NGX feature is created once with it.
+pub fn ask_preset(preset: u32) {
+    if preset <= 15 {
+        PRESET.store(preset as u8, Relaxed);
+    }
+}
+
+/// Whether the menu set a preset; `None` when nothing did.
+pub fn preset_asked() -> Option<u32> {
+    match PRESET.load(Relaxed) {
+        255 => None,
+        n => Some(u32::from(n)),
+    }
+}
+
+/// A preset's name as the menu and the log write it: `default`, or a letter.
+pub fn preset_name(preset: u32) -> String {
+    match preset {
+        1..=15 => char::from(b'A' + (preset - 1) as u8).to_string(),
+        0 => "default".to_owned(),
+        _ => format!("{preset}"),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -598,6 +642,21 @@ mod tests {
     #[test]
     fn default_rr_preset_is_f() {
         assert_eq!(preset(), 6);
+    }
+
+    #[test]
+    fn rr_presets_are_letters_numbers_or_default() {
+        assert_eq!(parse_preset("default"), Some(0));
+        for (letter, number) in [("A", 1), ("B", 2), ("C", 3), ("D", 4), ("E", 5), ("F", 6), ("G", 7), ("J", 10), ("K", 11), ("L", 12), ("M", 13)] {
+            assert_eq!(parse_preset(letter), Some(number), "{letter}");
+            assert_eq!(parse_preset(&number.to_string()), Some(number), "{number}");
+        }
+        assert_eq!(parse_preset(" f "), Some(6));
+        assert_eq!(parse_preset("Z"), None);
+        assert_eq!(parse_preset("16"), None);
+        assert_eq!(parse_preset(""), None);
+        assert_eq!(preset_name(6), "F");
+        assert_eq!(preset_name(0), "default");
     }
 
     #[test]
