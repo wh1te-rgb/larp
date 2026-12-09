@@ -1857,7 +1857,80 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
 
         let mut rr_converted = false;
         let mut evaluated_rr = false;
-        if let Some(guides) = crate::rr::gather(list, render, ctx.flags, color_res.as_ref()) {
+        // The 6-MRT path unpacks the title's G-buffer into the guides RR
+        // consumes. It is tried first; the older slot-mapped path below stays
+        // as the fallback for titles whose G-buffer does not match it.
+        crate::dlssrr::ask(crate::rr::asked());
+        crate::dlssrr::note_ready(crate::dlss::rr_available());
+        let new_guides = if crate::dlssrr::ready() {
+            crate::dlssfg::current_view_frame(planes, fov, render, depth_inverted).and_then(|frame| {
+                crate::dlssrr::unpack(
+                    list,
+                    state,
+                    title_vectors,
+                    title_depth,
+                    render,
+                    &frame,
+                    None,
+                    None,
+                    crate::dlssrr::guide_options(),
+                )
+                .map(|guides| (guides, frame))
+            })
+        } else {
+            None
+        };
+        if let Some((guides, frame)) = new_guides {
+            rr_converted = true;
+            let (rr_feature, made_rr) = ensure_rr_feature(ngx, ctx, raw, render, wanted_render, upscale, auto_exposure, true);
+            if let Some(rr_feature) = rr_feature {
+                crate::cardzones::own(list, CARD_UPSCALING);
+                let map = Map { params: rr_feature.params as *mut Params, layout: ngx.layout };
+                let rr_reset = reset || crate::rr::switching(true);
+                let hit = guides.hit_distance.filter(|_| guides.spec_mvec.is_none()).unwrap_or(std::ptr::null_mut());
+                let (result, rr_reset) = {
+                    let _held = lock();
+                    let rr_reset = rr_feature.history.needs_reset(dispatch, rr_reset);
+                    set_eval_common(&map, color, out, depth, vectors, exposure, jitter, scale, render, frame_ms, pre_exposure, rr_reset);
+                    map.set_resource(c"DiffuseAlbedo", guides.diffuse);
+                    map.set_resource(c"DLSS.Input.DiffuseAlbedo", guides.diffuse);
+                    map.set_resource(c"SpecularAlbedo", guides.specular);
+                    map.set_resource(c"DLSS.Input.SpecularAlbedo", guides.specular);
+                    map.set_resource(c"GBuffer.Normals", guides.normal_roughness);
+                    map.set_resource(c"GBuffer.Roughness", std::ptr::null_mut());
+                    map.set_resource(c"DLSSD.SpecularHitDistance", hit);
+                    map.set_resource(c"RayTracingHitDistance", hit);
+                    map.set_resource(c"GBuffer.SpecularMvec", guides.spec_mvec.unwrap_or(std::ptr::null_mut()));
+                    map.set_pointer(c"WorldToViewMatrix", frame.world_to_view.as_ptr().cast());
+                    map.set_pointer(c"ViewToClipMatrix", frame.view_to_clip.as_ptr().cast());
+                    // SAFETY: open host list, live RR feature and parameter map.
+                    let result = unsafe { (ngx.evaluate)(raw, rr_feature.handle as *const c_void, map.params, std::ptr::null()) };
+                    rr_feature.history.evaluated(dispatch, result);
+                    (result, rr_reset)
+                };
+                state.after_foreign(list);
+                list.hold(Box::new(rr_feature));
+                if succeeded(result) {
+                    let idle_sr = ctx.feature.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    drop(idle_sr);
+                    crate::rr::took(true);
+                    crate::rr::eval_succeeded();
+                    crate::dlssrr::note_eval(true, hit != std::ptr::null_mut());
+                    EVALUATED.fetch_add(1, Relaxed);
+                    RESETS.fetch_add(u64::from(rr_reset), Relaxed);
+                    code = FFX_OK;
+                    evaluated_rr = true;
+                } else {
+                    crate::rr::eval_failed(result);
+                    crate::dlssrr::note_eval(false, false);
+                }
+            } else if made_rr {
+                state.after_foreign(list);
+                crate::cardzones::own(list, crate::cardzones::AFTER_UPSCALER);
+            }
+        }
+
+        if !evaluated_rr && let Some(guides) = crate::rr::gather(list, render, ctx.flags, color_res.as_ref()) {
             rr_converted = guides.converted;
             let (rr_feature, made_rr) = ensure_rr_feature(ngx, ctx, raw, render, wanted_render, upscale, auto_exposure, guides.packed);
             if let Some(rr_feature) = rr_feature {

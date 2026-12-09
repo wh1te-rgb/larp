@@ -56,6 +56,7 @@ pub mod dof;
 pub mod mfg;
 pub mod slfg;
 pub mod rr;
+pub mod dlssrr;
 pub mod ffx;
 pub mod fsr;
 mod fsrfg;
@@ -214,3 +215,5 @@ pub use watch::{
 };
 
 pub mod hud_layout;
+
+

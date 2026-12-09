@@ -2744,6 +2744,9 @@ impl State {
         if collect_rr {
             crate::rr::gbuffer::bound(&gb_slots, self.depth, gb_depth_fmt);
         }
+        if crate::dlssrr::ready() && self.targets.len() == 6 && self.target_views.len() == 6 && self.depth != 0 {
+            crate::dlssrr::note_mrt(&self.targets, self.depth);
+        }
         self.targets_key = self.targets.iter().fold(self.depth as u64, |key, &t| key.rotate_left(17) ^ t as u64) << 2 | 2;
         // SAFETY: an open list; the views were just made.
         unsafe {

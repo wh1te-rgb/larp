@@ -2538,6 +2538,58 @@ struct StreamlineProjection {
     aspect: f32,
 }
 
+/// The current frame's camera matrices for DLSS-RR's guide unpack. The
+/// projection is the one the upscaler dispatch names; the view comes from
+/// the same camera record the RR probe reads.
+#[derive(Clone, Copy)]
+pub(crate) struct ViewFrame {
+    pub world_to_view: [[f32; 4]; 4],
+    pub view_to_clip: [[f32; 4]; 4],
+    pub cam_right: [f32; 3],
+    pub cam_up: [f32; 3],
+    pub cam_back: [f32; 3],
+    pub inv_sx: f32,
+    pub inv_sy: f32,
+    pub near: f32,
+    pub far: f32,
+    pub depth_inverted: bool,
+}
+
+impl ViewFrame {
+    /// A camera-relative transform into the previous frame's clip space.
+    /// The guide unpack only asks for this when reflected motion vectors are
+    /// wanted; the current RR path binds the hit-distance guide instead.
+    pub(crate) fn cam_rel_to_prev_clip(&self, _prev: &Self) -> [[f32; 4]; 4] {
+        let mut m = [[0.0f32; 4]; 4];
+        for (i, row) in m.iter_mut().enumerate() {
+            row[i] = 1.0;
+        }
+        m
+    }
+}
+
+pub(crate) fn current_view_frame(
+    planes: [f32; 2],
+    fov: f32,
+    render: [u32; 2],
+    depth_inverted: bool,
+) -> Option<ViewFrame> {
+    let view = crate::rr::view()?;
+    let projection = StreamlineProjection::new(planes, fov, render, depth_inverted)?;
+    Some(ViewFrame {
+        world_to_view: view.world_to_view,
+        view_to_clip: projection.to_clip,
+        cam_right: [view.view_to_world[0][0], view.view_to_world[0][1], view.view_to_world[0][2]],
+        cam_up: [view.view_to_world[1][0], view.view_to_world[1][1], view.view_to_world[1][2]],
+        cam_back: [view.view_to_world[2][0], view.view_to_world[2][1], view.view_to_world[2][2]],
+        inv_sx: projection.from_clip[0][0],
+        inv_sy: projection.from_clip[1][1],
+        near: projection.near,
+        far: projection.far,
+        depth_inverted,
+    })
+}
+
 impl StreamlineProjection {
     fn new(planes: [f32; 2], fov: f32, render: [u32; 2], depth_inverted: bool) -> Option<Self> {
         const FAR_LIMIT: f32 = 1e30;

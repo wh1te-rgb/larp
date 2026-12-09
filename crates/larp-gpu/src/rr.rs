@@ -40,6 +40,9 @@ pub fn ask(on: Option<bool>) {
         Some(true) => 2,
     };
     ASKED_OVERRIDE.store(code, Relaxed);
+    let asked = asked();
+    crate::dlssrr::ask(asked);
+    crate::dlssrr::note_ready(asked && crate::dlss::rr_available());
 }
 
 pub fn asked() -> bool {
